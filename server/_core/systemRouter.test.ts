@@ -26,6 +26,7 @@ vi.mock("./rbac", () => ({
 
 import { runHealthChecks } from "../healthChecks";
 import { appRouter } from "../routers";
+import { hasPermission } from "./rbac";
 
 const userContext = {
   user: {
@@ -47,7 +48,9 @@ describe("system.health", () => {
   it("returns ok for a valid timestamp", async () => {
     const caller = appRouter.createCaller(userContext);
     const result = await caller.system.health({ timestamp: 1700000000000 });
-    expect(result).toEqual({ ok: true });
+    expect(result).toStrictEqual({ ok: true, status: "ok" });
+    // exact keys / no extra fields
+    expect(Object.keys(result).sort()).toEqual(["ok", "status"]);
   });
 
   it("rejects a negative timestamp", async () => {
@@ -55,6 +58,26 @@ describe("system.health", () => {
     await expect(
       caller.system.health({ timestamp: -1 })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("remains non-sensitive: returns only ok/status and no extra fields", async () => {
+    const caller = appRouter.createCaller(userContext);
+    const result = await caller.system.health({ timestamp: 0 });
+
+    // exactly these two keys, nothing else
+    expect(result).toStrictEqual({ ok: true, status: "ok" });
+    expect(Object.keys(result).sort()).toEqual(["ok", "status"]);
+    expect(Object.getOwnPropertyNames(result).sort()).toEqual([
+      "ok",
+      "status",
+    ]);
+
+    // no sensitive material in any serialized form
+    const serialized = JSON.stringify(result);
+    expect(serialized).toBe('{"ok":true,"status":"ok"}');
+    expect(serialized).not.toMatch(
+      /user|email|token|secret|password|timestamp|session|role/i
+    );
   });
 });
 
@@ -76,5 +99,19 @@ describe("system.healthReport", () => {
     await expect(caller.system.healthReport()).rejects.toMatchObject({
       code: "UNAUTHORIZED",
     });
+  });
+
+  // R1: authenticated but lacking settings.view must be FORBIDDEN and the
+  // health checks must never run.
+  it("refuses an authenticated caller lacking settings.view (R1)", async () => {
+    // mock hasPermission false for this test
+    vi.mocked(hasPermission).mockResolvedValueOnce(false);
+    vi.mocked(runHealthChecks).mockClear();
+
+    const caller = appRouter.createCaller(userContext);
+    await expect(caller.system.healthReport()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(runHealthChecks).not.toHaveBeenCalled();
   });
 });

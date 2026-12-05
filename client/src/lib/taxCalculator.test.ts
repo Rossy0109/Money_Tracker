@@ -85,4 +85,14 @@ describe("calculateBangladeshIncomeTax", () => {
     expect(r.eligibleInvestment).toBe(120000);
     expect(r.taxRebate).toBe(18000);
   });
+
+  it("renders slab labels with Bengali digits and the ৳ prefix", () => {
+    const r = calculateBangladeshIncomeTax(
+      income({ salaryIncome: 900000 }),
+      emptyInvestments
+    );
+    const labels = r.slabs.map(slab => slab.slabName).join(" ");
+    expect(labels).toContain("৳");
+    expect(labels).not.toMatch(/[0-9]/);
+  });
 });

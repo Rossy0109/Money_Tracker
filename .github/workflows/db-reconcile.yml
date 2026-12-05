@@ -16,6 +16,11 @@ on:
         required: false
         default: ""
         type: string
+      snapshot:
+        description: "Apply mode only: path to a verified pre-apply snapshot SQL file (required)"
+        required: false
+        default: ""
+        type: string
 
 permissions: {}
 
@@ -32,6 +37,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
         with:
           persist-credentials: false
+
+      # TiDB Cloud CLI — used for snapshot/branch operations against the TiDB
+      # production cluster before schema reconciliation. Credentials come from
+      # GitHub Secrets; never hardcode them here.
+      - uses: tidbcloud/setup-tidbcloud-cli@8f5abeedc40290b4050635842d9e5efd75415faa # tidbcloud/setup-tidbcloud-cli@v0
+        with:
+          api_public_key: ${{ secrets.TIDB_CLOUD_API_PUBLIC_KEY }}
+          api_private_key: ${{ secrets.TIDB_CLOUD_API_PRIVATE_KEY }}
+
+      # Smoke test: confirms the CLI is on PATH and authenticated. Replace this
+      # step with the real snapshot/branch command once the target operation is
+      # decided (e.g. a pre-apply snapshot for apply mode).
+      #
+      # Proposed pre-apply snapshot (apply mode only), using cluster ID
+      # 10360523655087540717. VERIFY the flags against `ticloud serverless
+      # branch create --help` on a networked host before enabling:
+      #   ticloud serverless branch create \
+      #     --cluster-id 10360523655087540717 \
+      #     --branch-name "pre-reconcile-$(date -u +%Y%m%dT%H%M%SZ)"
+      - name: Verify TiDB Cloud CLI
+        run: ticloud --version
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # pnpm/action-setup@v6.1.1
 
@@ -60,7 +86,18 @@ jobs:
               echo "Refusing to apply: type APPLY-TO-PROD in the confirm field."
               exit 1
             fi
-            node scripts/reconcile-migrations.mjs
+            # DB-12 (DB-11/12 remediation): apply mode requires a verified
+            # pre-apply snapshot; non-local hosts additionally need
+            # --allow-prod-apply.
+            if [ -z "${{ inputs.snapshot }}" ] || [ ! -s "${{ inputs.snapshot }}" ]; then
+              echo "Apply mode requires a verified pre-apply snapshot file: pass inputs.snapshot=<path to SQL dump>."
+              exit 1
+            fi
+            SNAP_SHA="$(sha256sum "${{ inputs.snapshot }}" | cut -d' ' -f1)"
+            node scripts/reconcile-migrations.mjs \
+              --snapshot "${{ inputs.snapshot }}" \
+              --snapshot-sha256 "$SNAP_SHA" \
+              --allow-prod-apply
           else
             node scripts/reconcile-migrations.mjs --dry-run
           fi

@@ -509,7 +509,14 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { loading, user, logout, sessionError, refresh } = useAuth();
+  // Redirect to "/" whenever the session resolves with no user: a 401/403
+  // from a protected request, or an invalidated session. The effect keeps the
+  // pathname === redirectPath guard, so unauthenticated users landing on "/"
+  // see the AuthCard instead of being bounced in a loop.
+  const { loading, user, logout, sessionError, refresh } = useAuth({
+    redirectOnUnauthenticated: true,
+    redirectPath: "/",
+  });
   const { logoUrl } = useAppLogo();
   const { isOnline, pendingCount, syncQueue } = useOfflineSync();
 

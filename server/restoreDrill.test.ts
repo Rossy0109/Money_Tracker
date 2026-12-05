@@ -45,6 +45,8 @@ vi.mock("./audit", async importOriginal => ({
 
 const authMocks = vi.hoisted(() => ({
   verifyBackupAuthorization: vi.fn(async () => true),
+  dbErrorFragment: (error: unknown) =>
+    error instanceof Error ? error.message : String(error),
 }));
 vi.mock("./scheduledBackup", () => authMocks);
 
@@ -406,6 +408,127 @@ describe("runRestoreDrill", () => {
     expect(verdict.verified).toBe(false);
     expect(verdict.reason).toContain("restore failed");
     expect(verdict.reason).toContain("ইতিমধ্যে আছে");
+  });
+});
+
+describe("runRestoreDrill manifest hardening", () => {
+  async function stubDownload(overrides: Record<string, unknown> = {}) {
+    const envelope = await sealCloudEnvelope(projectBackup());
+    downloadMocks.downloadLatestBackupObject.mockResolvedValue({
+      object: {
+        provider: "supabase",
+        fileName: "enc.json",
+        payload: JSON.stringify(envelope),
+        downloadedAt: new Date().toISOString(),
+      },
+      miss: null,
+    });
+    backupDbMocks.lastCloudBackupManifest.mockResolvedValue({
+      auditId: 42,
+      createdAt: new Date(),
+      checksum: envelope.checksum,
+      fileName: "enc.json",
+      provider: "supabase",
+      recordCounts: COUNTS,
+      ...overrides,
+    });
+    return envelope;
+  }
+
+  it("refuses an all-zero manifest instead of calling it restorable", async () => {
+    await stubDownload({
+      recordCounts: { accounts: 0, transactions: 0, vouchers: 0 },
+    });
+
+    const verdict = await runRestoreDrill(target);
+
+    expect(verdict.verified).toBe(false);
+    expect(verdict.reason).toContain("all-zero record counts");
+    expect(dbMocks.restoreProjectBackup).not.toHaveBeenCalled();
+  });
+
+  it("refuses a manifest with no record counts", async () => {
+    await stubDownload({ recordCounts: null });
+
+    const verdict = await runRestoreDrill(target);
+
+    expect(verdict.verified).toBe(false);
+    expect(verdict.reason).toContain("no record counts");
+    expect(dbMocks.restoreProjectBackup).not.toHaveBeenCalled();
+  });
+
+  it("refuses negative or non-integer counts", async () => {
+    await stubDownload({ recordCounts: { accounts: -1, transactions: 2 } });
+
+    const verdict = await runRestoreDrill(target);
+
+    expect(verdict.verified).toBe(false);
+    expect(verdict.reason).toContain("invalid record count for accounts");
+  });
+
+  it("refuses a file that does not match the filename in the manifest", async () => {
+    await stubDownload({ fileName: "different.enc.json" });
+
+    const verdict = await runRestoreDrill(target);
+
+    expect(verdict.verified).toBe(false);
+    expect(verdict.reason).toContain("not the file the manifest recorded");
+    expect(verdict.reason).toContain("different.enc.json");
+  });
+
+  it("refuses a stored envelope for another project", async () => {
+    const envelope = await sealCloudEnvelope(projectBackup());
+    envelope.projectId = 999;
+    downloadMocks.downloadLatestBackupObject.mockResolvedValue({
+      object: {
+        provider: "supabase",
+        fileName: "enc.json",
+        payload: JSON.stringify(envelope),
+        downloadedAt: new Date().toISOString(),
+      },
+      miss: null,
+    });
+    backupDbMocks.lastCloudBackupManifest.mockResolvedValue({
+      auditId: 42,
+      createdAt: new Date(),
+      checksum: envelope.checksum,
+      fileName: "enc.json",
+      provider: "supabase",
+      recordCounts: COUNTS,
+    });
+
+    const verdict = await runRestoreDrill(target);
+
+    expect(verdict.verified).toBe(false);
+    expect(verdict.reason).toContain("belongs to project 999");
+  });
+
+  it("refuses a decrypted backup whose project id does not match the target", async () => {
+    const backup = projectBackup();
+    backup.project.id = 999;
+    const envelope = await sealCloudEnvelope(backup);
+    downloadMocks.downloadLatestBackupObject.mockResolvedValue({
+      object: {
+        provider: "supabase",
+        fileName: "enc.json",
+        payload: JSON.stringify(envelope),
+        downloadedAt: new Date().toISOString(),
+      },
+      miss: null,
+    });
+    backupDbMocks.lastCloudBackupManifest.mockResolvedValue({
+      auditId: 42,
+      createdAt: new Date(),
+      checksum: envelope.checksum,
+      fileName: "enc.json",
+      provider: "supabase",
+      recordCounts: COUNTS,
+    });
+
+    const verdict = await runRestoreDrill(target);
+
+    expect(verdict.verified).toBe(false);
+    expect(verdict.reason).toContain("decrypted backup belongs to project 999");
   });
 });
 

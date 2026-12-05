@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   formatBdPhoneNumber,
+  formatBdtAmount,
   generateInvoiceReminderMessage,
   generateDueReminderMessage,
   getWhatsAppShareUrl,
@@ -26,7 +27,7 @@ describe("dueReminder", () => {
 
     expect(msg).toContain("রহিম ট্রেডার্স");
     expect(msg).toContain("INV-2026-001");
-    expect(msg).toContain("৳ 10,000.00");
+    expect(msg).toContain(formatBdtAmount(10000));
     expect(msg).toContain("2026-09-10");
   });
 
@@ -40,8 +41,20 @@ describe("dueReminder", () => {
 
     expect(msg).toContain("করিম সাহেব");
     expect(msg).toContain("V-0045");
-    expect(msg).toContain("৳ 25,000.00");
+    expect(msg).toContain(formatBdtAmount(25000));
     expect(msg).toContain("মালামাল সরবরাহ");
+  });
+
+  it("formats amounts with Bengali digits and the ৳ prefix", () => {
+    const out = formatBdtAmount(10000);
+    expect(out.startsWith("৳ ")).toBe(true);
+    expect(out).not.toMatch(/[0-9]/);
+  });
+
+  it("renders zero for garbage or non-finite input", () => {
+    expect(formatBdtAmount("not-a-number")).toBe(formatBdtAmount(0));
+    expect(formatBdtAmount(NaN)).toBe(formatBdtAmount(0));
+    expect(formatBdtAmount("")).toBe(formatBdtAmount(0));
   });
 
   it("constructs WhatsApp and SMS share URLs correctly", () => {

@@ -1,11 +1,13 @@
 import type { PrintTransaction, StatementData } from "./types";
+import { toPaisa } from "../utils";
 
 export type RunningRow = PrintTransaction & {
   runningBalance: number;
 };
 
 export function toNumber(value: number | string): number {
-  return Number(value || 0);
+  const n = Number(value || 0);
+  return Number.isFinite(n) ? n : 0;
 }
 
 /** Chronological running balance: opening balance adjusted by each transaction. */
@@ -13,11 +15,11 @@ export function withRunningBalance(
   items: PrintTransaction[],
   openingBalance: number
 ): RunningRow[] {
-  let balance = openingBalance;
+  let balanceCents = toPaisa(openingBalance);
   return items.map(item => {
-    const amount = toNumber(item.amount);
-    balance += item.type === "income" ? amount : -amount;
-    return { ...item, runningBalance: balance };
+    const amountCents = toPaisa(item.amount);
+    balanceCents += item.type === "income" ? amountCents : -amountCents;
+    return { ...item, runningBalance: balanceCents / 100 };
   });
 }
 

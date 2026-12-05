@@ -1,5 +1,6 @@
 import type { jsPDF } from "jspdf";
 import { moneyBn, printDate, printDateTime } from "./layout";
+import { toPaisa } from "../utils";
 import {
   aggregateByCategory,
   monthlySummary,
@@ -479,7 +480,7 @@ function statementTableForPdf(
           {
             label: `মোট ${categoryRows.length}টি খাত`,
             value: moneyBn(
-              categoryRows.reduce((sum, row) => sum + row.total, 0)
+              categoryRows.reduce((sumCents, row) => sumCents + toPaisa(row.total), 0) / 100
             ),
             tone: "grand",
           },

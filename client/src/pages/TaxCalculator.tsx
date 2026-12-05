@@ -15,6 +15,7 @@ import {
   IncomeBreakdown,
   InvestmentBreakdown,
 } from "@/lib/taxCalculator";
+import { bdt } from "@/lib/utils";
 import {
   Calculator,
   ShieldCheck,
@@ -95,7 +96,7 @@ export default function TaxCalculator() {
                 করমুক্ত আয় সীমা
               </span>
               <span className="text-muted-foreground">
-                ৳ {result.initialThreshold.toLocaleString()} পর্যন্ত ০% ট্যাক্স
+                    {bdt(result.initialThreshold)} পর্যন্ত ০% ট্যাক্স
               </span>
             </div>
           </div>
@@ -320,7 +321,7 @@ export default function TaxCalculator() {
                   বাৎসরিক কর বিবরণী
                 </span>
                 <div className="text-3xl font-bold text-white mt-1">
-                  ৳ {result.remainingTaxToPay.toLocaleString()}
+                  {bdt(result.remainingTaxToPay)}
                 </div>
                 <p className="text-xs text-positive mt-0.5">
                   চূড়ান্ত প্রদেয় নিট আয়কর (TDS কর্তনের পর)
@@ -334,7 +335,7 @@ export default function TaxCalculator() {
                     মোট বার্ষিক আয় (Gross):
                   </span>
                   <span className="font-semibold text-white">
-                    ৳ {result.totalGrossIncome.toLocaleString()}
+                    {bdt(result.totalGrossIncome)}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -342,7 +343,7 @@ export default function TaxCalculator() {
                     করমুক্ত ভাতা / অব্যাহতি:
                   </span>
                   <span className="font-semibold text-positive">
-                    - ৳ {result.exemptIncome.toLocaleString()}
+                    - {bdt(result.exemptIncome)}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -350,7 +351,7 @@ export default function TaxCalculator() {
                     মোট করযোগ্য আয় (Taxable):
                   </span>
                   <span className="font-semibold text-white">
-                    ৳ {result.totalTaxableIncome.toLocaleString()}
+                    {bdt(result.totalTaxableIncome)}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -358,7 +359,7 @@ export default function TaxCalculator() {
                     গ্রস ট্যাক্স লায়াবিলিটি:
                   </span>
                   <span className="font-semibold text-white">
-                    ৳ {result.grossTaxLiability.toLocaleString()}
+                    {bdt(result.grossTaxLiability)}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -366,7 +367,7 @@ export default function TaxCalculator() {
                     বিনিয়োগ কর রেয়াত (১৫%):
                   </span>
                   <span className="font-semibold text-positive">
-                    - ৳ {result.taxRebate.toLocaleString()}
+                    - {bdt(result.taxRebate)}
                   </span>
                 </div>
                 {Number(tds) > 0 && (
@@ -375,7 +376,7 @@ export default function TaxCalculator() {
                       ইতোমধ্যে প্রদত্ত ট্যাক্স (TDS):
                     </span>
                     <span className="font-semibold text-positive">
-                      - ৳ {Number(tds).toLocaleString()}
+                      - {bdt(Number(tds))}
                     </span>
                   </div>
                 )}
@@ -394,7 +395,7 @@ export default function TaxCalculator() {
                     >
                       <span className="text-[#d8ebd9]">{slab.slabName}</span>
                       <span className="font-mono font-bold text-white">
-                        ৳ {slab.taxAmount.toLocaleString()}
+                        {bdt(slab.taxAmount)}
                       </span>
                     </div>
                   ))}

@@ -13,6 +13,8 @@ import {
 
 vi.mock("./scheduledBackup", () => ({
   verifyBackupAuthorization: vi.fn(),
+  dbErrorFragment: (error: unknown) =>
+    error instanceof Error ? error.message : String(error),
 }));
 vi.mock("./audit", () => ({
   logAudit: vi.fn(async () => {}),

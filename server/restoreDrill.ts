@@ -23,7 +23,7 @@ import { downloadLatestBackupObject } from "./backupDownload";
 import { lastCloudBackupManifest } from "./backupDb";
 import { logAudit, systemActorUserId } from "./audit";
 import logger from "./_core/logger";
-import { verifyBackupAuthorization } from "./scheduledBackup";
+import { dbErrorFragment, verifyBackupAuthorization } from "./scheduledBackup";
 
 export interface DrillTarget {
   userId: number;
@@ -72,6 +72,44 @@ function isDrillRollback(error: unknown): boolean {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** A SHA-256 checksum is exactly 64 hex characters. */
+export function isSha256Hex(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/i.test(value);
+}
+
+/**
+ * Reject a manifest that cannot prove a real restore.
+ *
+ * `countProjectRecords` returns one entry per financial table, including zeros.
+ * An all-zero manifest is exactly what a failed/empty export leaves behind, so
+ * treating it as a successful restore would turn the weekly drill into a green
+ * light for an empty bucket. Missing, negative or non-integer counts are
+ * equally untrustworthy.
+ */
+export function validateManifestCounts(
+  counts: Record<string, number> | null | undefined
+): string | null {
+  if (!counts || typeof counts !== "object" || Array.isArray(counts)) {
+    return "has no record counts to verify against";
+  }
+  const entries = Object.entries(counts);
+  if (entries.length === 0) return "has empty record counts";
+  for (const [table, value] of entries) {
+    if (
+      typeof value !== "number" ||
+      !Number.isFinite(value) ||
+      !Number.isInteger(value) ||
+      value < 0
+    ) {
+      return `has an invalid record count for ${table}`;
+    }
+  }
+  if (entries.every(([, value]) => value === 0)) {
+    return "has all-zero record counts — an empty backup cannot prove a restore";
+  }
+  return null;
 }
 
 /** Unique, bounded name: the live project of the same name already exists. */
@@ -164,7 +202,7 @@ export async function runRestoreDrill(
     return fail("decrypted content is not valid JSON");
   }
   const project = (backup as Record<string, unknown>).project as
-    { name?: unknown } | undefined;
+    { id?: unknown; name?: unknown } | undefined;
   if (
     !project?.name ||
     !Array.isArray((backup as Record<string, unknown>).accounts)
@@ -175,15 +213,53 @@ export async function runRestoreDrill(
   if (!manifest) {
     return fail("no cloud_backup audit row recorded for this project");
   }
-  if (!manifest.checksum || manifest.checksum !== decrypted.checksum) {
+  if (!isSha256Hex(manifest.checksum)) {
     return fail(
-      `stored object ${object.fileName} has checksum ${decrypted.checksum.slice(0, 10)} which does not match the recorded backup ${manifest.checksum?.slice(0, 10) ?? "none"} (${manifest.fileName ?? "unknown file"}) — the bucket holds a different object than the last successful run`
+      `backup audit row #${manifest.auditId} has no valid SHA-256 checksum`
     );
   }
-  if (!manifest.recordCounts) {
+  if (!isSha256Hex(decrypted.checksum)) {
+    return fail(`stored object ${object.fileName} has no valid SHA-256 checksum`);
+  }
+  if (manifest.checksum.toLowerCase() !== decrypted.checksum.toLowerCase()) {
+    return fail(
+      `stored object ${object.fileName} has checksum ${decrypted.checksum.slice(0, 10)} which does not match the recorded backup ${manifest.checksum.slice(0, 10)} (${manifest.fileName ?? "unknown file"}) — the bucket holds a different object than the last successful run`
+    );
+  }
+  if (manifest.fileName && manifest.fileName !== object.fileName) {
+    return fail(
+      `stored object ${object.fileName} is not the file the manifest recorded (${manifest.fileName})`
+    );
+  }
+  const envelopeProjectId = Number(envelope.projectId);
+  if (
+    Number.isInteger(envelopeProjectId) &&
+    envelopeProjectId > 0 &&
+    envelopeProjectId !== target.projectId
+  ) {
+    return fail(
+      `stored object ${object.fileName} belongs to project ${envelopeProjectId}, not ${target.projectId}`
+    );
+  }
+  const backupProjectId = Number(project.id);
+  if (
+    Number.isInteger(backupProjectId) &&
+    backupProjectId > 0 &&
+    backupProjectId !== target.projectId
+  ) {
+    return fail(
+      `decrypted backup belongs to project ${backupProjectId}, not ${target.projectId}`
+    );
+  }
+  const recordedCounts = manifest.recordCounts;
+  if (!recordedCounts) {
     return fail(
       `backup audit row #${manifest.auditId} has no record counts to verify against`
     );
+  }
+  const countProblem = validateManifestCounts(recordedCounts);
+  if (countProblem) {
+    return fail(`backup audit row #${manifest.auditId} ${countProblem}`);
   }
 
   let counts: Record<string, number> | null = null;
@@ -211,14 +287,14 @@ export async function runRestoreDrill(
     );
   } catch (error) {
     if (!isDrillRollback(error)) {
-      return fail(`restore failed: ${errorMessage(error)}`);
+      return fail(`restore failed: ${dbErrorFragment(error)}`);
     }
   }
 
   if (!counts) {
     return fail("no record counts were observed inside the restore");
   }
-  const diffs = diffRecordCounts(counts, manifest.recordCounts);
+  const diffs = diffRecordCounts(counts, recordedCounts);
   if (diffs.length > 0) {
     return fail(
       `restored rows do not match the recorded backup — ${diffs.slice(0, 6).join("; ")}`
@@ -234,7 +310,7 @@ export async function runRestoreDrill(
       typeof envelope.timestamp === "string" ? envelope.timestamp : null,
     manifestAuditId: manifest.auditId,
     counts,
-    manifestCounts: manifest.recordCounts,
+    manifestCounts: recordedCounts,
     checkedTables: Object.keys(counts).length,
   };
 }
@@ -381,7 +457,7 @@ export async function runScheduledRestoreDrill(
     res.status(500).json({
       success: false,
       verified: false,
-      error: `Restore drill could not run: ${errorMessage(error)}`,
+      error: `Restore drill could not run: ${dbErrorFragment(error)}`,
     });
   }
 }

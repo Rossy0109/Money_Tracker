@@ -94,24 +94,35 @@ export async function verifyBackupAuthorization(req: Request): Promise<boolean> 
  * MySQL error fields (code / errno / sqlState / sqlMessage) that String(error)
  * silently drops, but never includes data values or stack traces.
  */
-function dbErrorFragment(error: unknown): string {
-  if (error && typeof error === "object") {
-    const e = error as {
+export function dbErrorFragment(error: unknown): string {
+  const parts: string[] = [];
+  const messages: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  // Drizzle wraps the driver error in a `cause`; without unwrapping it, the
+  // cron response says only "Failed query: select ..." and the real reason
+  // (TLS refusal, unknown column, auth failure) is lost.
+  for (let depth = 0; depth < 4; depth++) {
+    if (!current || typeof current !== "object" || seen.has(current)) break;
+    seen.add(current);
+    const e = current as {
       code?: unknown;
       errno?: unknown;
       sqlState?: unknown;
       sqlMessage?: unknown;
+      cause?: unknown;
+      message?: unknown;
     };
-    const parts: string[] = [];
     if (typeof e.code === "string" && e.code) parts.push(e.code);
     if (typeof e.errno === "number") parts.push(`errno=${e.errno}`);
     if (typeof e.sqlState === "string" && e.sqlState)
       parts.push(`sqlState=${e.sqlState}`);
     if (typeof e.sqlMessage === "string" && e.sqlMessage)
       parts.push(e.sqlMessage);
-    if (parts.length) return parts.join(" ");
+    if (typeof e.message === "string" && e.message) messages.push(e.message);
+    current = e.cause;
   }
-  return String(error);
+  return [...new Set([...parts, ...messages])].join(" ") || String(error);
 }
 
 /**

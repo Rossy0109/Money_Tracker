@@ -2,6 +2,8 @@
  * Utilities for generating WhatsApp and SMS payment reminder messages in Bengali.
  */
 
+import { bdt } from "./utils";
+
 export function formatBdPhoneNumber(phone?: string | null): string {
   if (!phone) return "";
   let cleaned = phone.replace(/[^0-9+]/g, "");
@@ -16,8 +18,7 @@ export function formatBdPhoneNumber(phone?: string | null): string {
 }
 
 export function formatBdtAmount(amount: number | string): string {
-  const num = Number(amount) || 0;
-  return `৳ ${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return bdt(amount);
 }
 
 export function generateInvoiceReminderMessage(invoice: {

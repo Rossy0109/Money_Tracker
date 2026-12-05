@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { useActiveProject } from "@/lib/activeProject";
 import { hasPermission } from "@/lib/rbac";
 import { trpc } from "@/lib/trpc";
+import { bdtPaisa, toPaisa } from "@/lib/utils";
 import { useAuth } from "@/_core/hooks/useAuth";
 import {
   ArrowRight,
@@ -29,8 +30,6 @@ import {
 import { FormEvent, useState } from "react";
 import { toast } from "sonner";
 
-const bdt = (value: number | string) =>
-  `৳ ${new Intl.NumberFormat("bn-BD", { maximumFractionDigits: 2 }).format(Number(value) || 0)}`;
 const dateLabel = (value: Date | string) =>
   new Intl.DateTimeFormat("bn-BD", {
     day: "numeric",
@@ -168,13 +167,12 @@ export default function Vouchers() {
     setCredits([blankEntry()]);
   };
 
+  // Sum in integer paisa so validation compares exact hundredths.
   const sumOf = (entries: EntryDraft[]) =>
-    entries.reduce((sum, entry) => sum + (Number(entry.amount) || 0), 0);
+    entries.reduce((sumCents, entry) => sumCents + toPaisa(entry.amount), 0);
   const totalDebit = sumOf(debits);
   const totalCredit = sumOf(credits);
-  const balanced =
-    totalDebit > 0 &&
-    Math.round(totalDebit * 100) === Math.round(totalCredit * 100);
+  const balanced = totalDebit > 0 && totalDebit === totalCredit;
   const entriesValid = (entries: EntryDraft[]) =>
     entries.every(entry => entry.accountId && Number(entry.amount) > 0);
 
@@ -357,7 +355,7 @@ export default function Vouchers() {
                       >
                         <p className="mb-2 text-xs font-bold text-foreground">
                           {group.title} — মোট{" "}
-                          {bdt(sumOf(group.list as EntryDraft[]))}
+                          {bdtPaisa(sumOf(group.list as EntryDraft[]))}
                         </p>
                         <div className="grid gap-2">
                           {(group.list as EntryDraft[]).map((entry, i) => (
@@ -455,8 +453,9 @@ export default function Vouchers() {
                     ))}
                     <div className="flex flex-wrap items-center gap-3">
                       <Badge variant={balanced ? "default" : "outline"}>
-                        ডেবিট {bdt(totalDebit)} · ক্রেডিট {bdt(totalCredit)}
-                      </Badge>
+                          ডেবিট {bdtPaisa(totalDebit)} · ক্রেডিট{" "}
+                          {bdtPaisa(totalCredit)}
+                        </Badge>
                       {!balanced && (
                         <span className="text-xs text-amber-700">
                           দুই মোট সমান করুন
@@ -517,7 +516,8 @@ export default function Vouchers() {
                             </span>
                           </p>
                           <p className="truncate text-sm text-muted-foreground">
-                            {v.narration || "বিবরণ নেই"} · {bdt(v.totalDebit)}
+                            {v.narration || "বিবরণ নেই"} ·{" "}
+                            {bdtPaisa(toPaisa(v.totalDebit))}
                           </p>
                         </div>
                         <Badge

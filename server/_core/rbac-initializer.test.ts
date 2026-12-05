@@ -40,12 +40,23 @@ describe("buildRbacLockConnectionOptions", () => {
     expect(options.ssl).toEqual({ rejectUnauthorized: true });
   });
 
-  it("maps ssl-mode params", () => {
+  it("maps ssl-mode params with certificate verification", () => {
     const options = buildRbacLockConnectionOptions(
       "mysql://u:p@host:3306/db?ssl-mode=REQUIRED"
     );
     expect(options.host).toBe("host");
-    expect(options.ssl).toEqual({ rejectUnauthorized: false });
+    expect(options.ssl).toEqual({ rejectUnauthorized: true });
+  });
+
+  it("refuses a URL that disables certificate verification", () => {
+    const insecure = new URLSearchParams({
+      ssl: JSON.stringify({ rejectUnauthorized: false }),
+    }).toString();
+    expect(() =>
+      buildRbacLockConnectionOptions(
+        `mysql://u:p@host:3306/db?${insecure}`
+      )
+    ).toThrow(/rejectUnauthorized:false/);
   });
 
   it("throws for an empty URL", () => {

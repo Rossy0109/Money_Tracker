@@ -6,6 +6,88 @@ let _db: ReturnType<typeof drizzle> | null = null;
 let _externalDb: ReturnType<typeof drizzle> | null = null;
 let _pool: Pool | null = null;
 
+type MysqlSslConfig = NonNullable<Pool["config"]["ssl"]>;
+
+/** TLS with certificate + hostname verification. */
+function verifiedTls(): MysqlSslConfig {
+  return { rejectUnauthorized: true };
+}
+
+/** A URL pointing at a local disposable database may omit TLS. */
+function isLocalDatabaseHost(host: string): boolean {
+  return /^(localhost|127\.0\.0\.1|\[::1\]|::1)$/i.test(host);
+}
+
+/**
+ * Resolve the mysql2 `ssl` option from connection-string parameters.
+ *
+ * Exported for the reconciliation script test matrix, so the app and the
+ * migration runner cannot drift into different TLS policies.
+ */
+export function resolveSslConfig(
+  mode: string | null,
+  useSsl: string | null,
+  rawSsl: string | null
+): Pool["config"]["ssl"] {
+  // An explicit ssl-mode wins over JDBC-style useSSL.
+  if (mode !== null) {
+    if (/^disabled$/i.test(mode)) return undefined;
+    if (/^(required|preferred|verify_ca|verify_identity|verify-full)$/i.test(mode)) {
+      return verifiedTls();
+    }
+    throw new Error(
+      `Unsupported ssl-mode "${mode}" in DATABASE_URL; use DISABLED, PREFERRED, REQUIRED, VERIFY_CA or VERIFY_IDENTITY`
+    );
+  }
+
+  if (useSsl !== null) {
+    if (/^(true|1|yes|on|preferred|required)$/i.test(useSsl)) {
+      return verifiedTls();
+    }
+    if (/^(false|0|no|off|disabled)$/i.test(useSsl)) return undefined;
+    throw new Error(
+      `Unsupported useSSL "${useSsl}" in DATABASE_URL; use true or false`
+    );
+  }
+
+  if (rawSsl !== null) {
+    if (/^(true|1|yes|on|required)$/i.test(rawSsl)) return verifiedTls();
+    if (/^(false|0|no|off|disabled)$/i.test(rawSsl)) return undefined;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawSsl);
+    } catch {
+      throw new Error(
+        'DATABASE_URL ssl parameter must be a boolean or a JSON object, e.g. ?ssl={"rejectUnauthorized":true}'
+      );
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error(
+        'DATABASE_URL ssl parameter must be a boolean or a JSON object, e.g. ?ssl={"rejectUnauthorized":true}'
+      );
+    }
+    const options = { ...(parsed as Record<string, unknown>) };
+    if (options.rejectUnauthorized === false) {
+      throw new Error(
+        "Refusing DATABASE_URL SSL config with rejectUnauthorized:false; certificate verification is mandatory"
+      );
+    }
+    // mysql2 forwards `ssl` straight to Node's tls.connect, where a custom
+    // `checkServerIdentity` replaces Node's hostname/SAN check. Accepting one
+    // from DATABASE_URL would let a URL silently trust a certificate issued
+    // for another host while still reporting rejectUnauthorized:true. Strip
+    // it (and the snake_case alias some drivers use) unconditionally.
+    delete options.checkServerIdentity;
+    delete options.check_server_identity;
+    // Default to verification even when the JSON object only supplies a CA.
+    options.rejectUnauthorized = true;
+    return options as MysqlSslConfig;
+  }
+
+  return undefined;
+}
+
 /**
  * Parse a DATABASE_URL (mysql:// or jdbc:mysql://) and return mysql2 pool config.
  * Handles sslMode/ssl-mode/useSSL params and jdbc: prefix.
@@ -31,25 +113,29 @@ export function parseDatabaseUrl(url: string) {
   }
   const get = (k: string) => (params.has(k) ? params.get(k) : null);
 
-  // SSL config from sslMode/ssl-mode/useSSL/requireSSL
-  let ssl: Pool["config"]["ssl"] = undefined;
-  const mode = get("ssl-mode") ?? get("sslmode");
-  const useSsl = get("usessl") ?? get("requiressl");
-  if (useSsl !== null && mode === null) {
-    if (/^(true|1|yes|on|preferred)$/i.test(useSsl)) ssl = { rejectUnauthorized: false };
-    else if (/^(false|0|no|off)$/i.test(useSsl)) ssl = undefined;
-  } else if (mode !== null) {
-    if (/^disabled$/i.test(mode)) ssl = undefined;
-    else if (/^required$|^preferred$/i.test(mode)) ssl = { rejectUnauthorized: false };
-    else if (/^verify_ca$|^verify_identity$/i.test(mode)) ssl = { rejectUnauthorized: true };
-  }
-  const rawSsl = get("ssl");
-  if (rawSsl !== null && ssl === undefined) {
-    if (/^(true|1|yes|on|required)$/i.test(rawSsl)) ssl = { rejectUnauthorized: true };
-    else if (/^(false|0|no|off|disabled)$/i.test(rawSsl)) ssl = undefined;
-    else {
-      try { ssl = JSON.parse(rawSsl); } catch { /* ignore */ }
-    }
+  // SSL config from sslMode/ssl-mode/useSSL/requireSSL.
+  //
+  // Every TLS mode that enables encryption must also verify the server
+  // certificate. `rejectUnauthorized: false` is never acceptable: it makes a
+  // production connection look encrypted while silently accepting any
+  // certificate, which defeats the TLS requirement TiDB (and every other
+  // managed MySQL provider) enforces.
+  const ssl = resolveSslConfig(get("ssl-mode") ?? get("sslmode"), get("usessl") ?? get("requiressl"), get("ssl"));
+
+  // Never let a production deploy silently fall back to plaintext. TiDB (and
+  // most managed MySQL providers) reject it anyway, but failing here produces
+  // an actionable message instead of an opaque "Failed query: select ...".
+  if (
+    ssl === undefined &&
+    !isLocalDatabaseHost(parsed.hostname) &&
+    process.env.NODE_ENV === "production" &&
+    process.env.ALLOW_INSECURE_DB !== "true"
+  ) {
+    throw new Error(
+      "DATABASE_URL must enable TLS for a non-local host in production " +
+        "(add ssl-mode=VERIFY_IDENTITY or ssl={\"rejectUnauthorized\":true}); " +
+        "set ALLOW_INSECURE_DB=true only for a disposable test database"
+    );
   }
 
   return {

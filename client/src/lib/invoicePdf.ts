@@ -1,3 +1,5 @@
+import { bdt } from "./utils";
+
 export interface InvoiceData {
   invoiceNumber: string;
   issueDate: string | Date;
@@ -22,9 +24,6 @@ export interface InvoiceData {
     total: string | number;
   }>;
 }
-
-const bdt = (val?: number | string | null) =>
-  `৳ ${Number(val || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export async function generateInvoicePdf(invoice: InvoiceData): Promise<void> {
   const { jsPDF } = await import("jspdf");

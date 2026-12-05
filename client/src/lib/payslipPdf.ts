@@ -1,3 +1,5 @@
+import { bdt } from "./utils";
+
 export interface PayslipData {
   voucherNo?: string | null;
   monthKey: string; // YYYY-MM
@@ -17,9 +19,6 @@ export interface PayslipData {
   paymentMethod?: string | null;
   notes?: string | null;
 }
-
-const bdt = (val?: number | string | null) =>
-  `BDT ${Number(val || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export async function generatePayslipPdf(data: PayslipData): Promise<void> {
   const { jsPDF } = await import("jspdf");

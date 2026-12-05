@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { trpc } from "@/lib/trpc";
+import { bdt, bdtPaisa, toPaisa } from "@/lib/utils";
 import { useActiveProject } from "@/lib/activeProject";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -196,10 +197,13 @@ export default function Inventory() {
     return matchesSearch;
   });
 
-  // Analytics
-  const totalStockValue = items.reduce(
-    (sum, item) =>
-      sum + (Number(item.currentStock) * Number(item.purchasePrice) || 0),
+  // Analytics — money is accumulated in integer paisa.
+  const totalStockValueCents = items.reduce(
+    (sumCents, item) =>
+      sumCents +
+      toPaisa(
+        (Number(item.currentStock) || 0) * (Number(item.purchasePrice) || 0)
+      ),
     0
   );
   const lowStockCount = items.filter(
@@ -440,11 +444,7 @@ export default function Inventory() {
                 মোট স্টক মূল্যায়ন (ক্রয়মূল্যে)
               </p>
               <p className="text-xl font-bold text-positive mt-0.5">
-                ৳{" "}
-                {totalStockValue.toLocaleString("en-US", {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
+                {bdtPaisa(totalStockValueCents)}
               </p>
             </div>
           </div>
@@ -530,7 +530,7 @@ export default function Inventory() {
                     const threshold = Number(item.lowStockThreshold) || 5;
                     const buy = Number(item.purchasePrice) || 0;
                     const sell = Number(item.sellingPrice) || 0;
-                    const totalVal = stock * buy;
+                    const totalValCents = toPaisa(stock * buy);
                     const isOutOfStock = stock <= 0;
                     const isLowStock = !isOutOfStock && stock <= threshold;
 
@@ -553,16 +553,16 @@ export default function Inventory() {
                           {item.category || "—"}
                         </td>
                         <td className="py-3.5 px-4 text-right font-bold text-foreground">
-                          {stock.toLocaleString()} {item.unit}
+                          {stock.toLocaleString("bn-BD")} {item.unit}
                         </td>
                         <td className="py-3.5 px-4 text-right text-muted-foreground">
-                          ৳ {buy.toLocaleString()}
+                          {bdt(buy)}
                         </td>
                         <td className="py-3.5 px-4 text-right font-semibold text-green-700">
-                          ৳ {sell.toLocaleString()}
+                          {bdt(sell)}
                         </td>
                         <td className="py-3.5 px-4 text-right font-semibold text-foreground">
-                          ৳ {totalVal.toLocaleString()}
+                          {bdtPaisa(totalValCents)}
                         </td>
                         <td className="py-3.5 px-4 text-center">
                           {isOutOfStock ? (

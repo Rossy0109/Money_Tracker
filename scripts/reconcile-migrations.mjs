@@ -13,13 +13,99 @@
  * Usage:
  *   DATABASE_URL="mysql://user:pass@host/db" node scripts/reconcile-migrations.mjs
  *   node scripts/reconcile-migrations.mjs --url "mysql://..." [--dry-run]
+ *   node scripts/reconcile-migrations.mjs --url "mysql://..." \
+ *       --snapshot=pre-apply.sql [--snapshot-sha256=<hex>] [--allow-prod-apply]
+ *
+ * Apply-mode safeguards:
+ *   - requires --snapshot=PATH: the file must exist and be non-empty, and its
+ *     SHA-256 must equal the digest from --snapshot-sha256=HEX or PATH.sha256
+ *     (exit 1 on failure, never applies without a verified snapshot)
+ *   - refuses non-local hosts unless --allow-prod-apply=true
+ *   - prints "WARNING: applying to non-local DB host=<host>" to stderr
+ *   - --dry-run plans everything read-only and exits 0 without applying
  */
-import { readFileSync, existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { readFileSync, existsSync, statSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import { createConnection } from "mysql2/promise";
 
 const ROOT = new URL("..", import.meta.url);
 const dryRun = process.argv.includes("--dry-run");
+const dryRunPlan = [];
+
+/**
+ * Record a per-statement plan entry during --dry-run (read-only planning).
+ * apply mode (dryRun=false) records nothing.
+ */
+function notePlan(status, label, why) {
+  if (dryRun) dryRunPlan.push({ status, label, why });
+}
+
+/**
+ * Parse --name=value or --name value. A bare --allow-prod-apply means true;
+ * flag values are never mistaken for the next flag's value.
+ */
+function getArg(name) {
+  const eq = process.argv.find(a => a.startsWith(`${name}=`));
+  if (eq !== undefined) return eq.slice(name.length + 1);
+  const i = process.argv.indexOf(name);
+  if (i === -1) return undefined;
+  const next = process.argv[i + 1];
+  if (next !== undefined && !next.startsWith("--")) return next;
+  return "true";
+}
+
+function isTruthy(value) {
+  return ["true", "1", "yes", "on"].includes(String(value ?? "").toLowerCase());
+}
+
+/**
+ * Mandatory verified pre-apply snapshot in apply mode: PATH must exist and be
+ * a non-empty file, and its SHA-256 must equal the digest from
+ * --snapshot-sha256=HEX or PATH.sha256. Throws on any failure so run() exits
+ * 1 before connecting — never apply without a verified snapshot.
+ */
+export function validateSnapshot() {
+  const snapshotPath = getArg("--snapshot");
+  if (snapshotPath === undefined || snapshotPath === "") {
+    throw new Error(
+      "apply mode requires --snapshot=PATH (a verified pre-apply snapshot file)"
+    );
+  }
+  const resolvedPath = resolve(snapshotPath);
+  if (!existsSync(resolvedPath)) {
+    throw new Error(`Snapshot file not found: ${resolvedPath}`);
+  }
+  const st = statSync(resolvedPath);
+  if (!st.isFile()) {
+    throw new Error(`Snapshot is not a regular file: ${resolvedPath}`);
+  }
+  if (st.size === 0) {
+    throw new Error(`Snapshot file is empty: ${resolvedPath}`);
+  }
+  let digest = getArg("--snapshot-sha256");
+  if ((digest === undefined || digest === "") && existsSync(`${resolvedPath}.sha256`)) {
+    const first = readFileSync(`${resolvedPath}.sha256`, "utf8").trim().split(/\s+/)[0];
+    if (first) digest = first;
+  }
+  if (digest === undefined || digest === "") {
+    throw new Error(
+      `Snapshot digest is mandatory: pass --snapshot-sha256=HEX or create ${resolvedPath}.sha256`
+    );
+  }
+  const expected = String(digest).trim().toLowerCase();
+  const actual = createHash("sha256")
+    .update(readFileSync(resolvedPath))
+    .digest("hex");
+  if (actual !== expected) {
+    throw new Error(
+      `Snapshot SHA-256 mismatch: expected ${expected}, actual ${actual} — refusing to apply`
+    );
+  }
+  console.log(`Snapshot verified: ${resolvedPath} (sha256 ${actual})`);
+  return resolvedPath;
+}
 
 /**
  * Journal order is the single source of truth. The previous hardcoded chain
@@ -94,7 +180,8 @@ async function indexExists(conn, name) {
 async function runStatement(conn, sql, label) {
   const head = sql.trim().split("\n")[0].slice(0, 100);
   if (dryRun) {
-    console.log(`  dry  [${label}] ${head}`);
+    notePlan("MISSING", label, head.slice(0, 80));
+    console.log(`  plan [${label}] MISSING — ${head}`);
     return "dry";
   }
   try {
@@ -148,12 +235,14 @@ async function reconcileFile(conn, fileRel) {
       console.log(
         `  skip [${label}] legacy project backfill — ${detail}; a second misnamed project per user is never wanted`
       );
+      notePlan("SKIP", label, "legacy project backfill (deliberate)");
       continue;
     }
     const createTable = sql.match(/CREATE TABLE(?: IF NOT EXISTS)? `?(\w+)`?/i);
     if (createTable) {
       const name = createTable[1];
       if (await tableExists(conn, name)) {
+        notePlan("EXISTS", label, `table ${name} already exists`);
         console.log(`  skip [${label}] table ${name} already exists`);
         continue;
       }
@@ -165,6 +254,7 @@ async function reconcileFile(conn, fileRel) {
     if (addFk) {
       const name = addFk[1];
       if (await constraintExists(conn, name)) {
+        notePlan("EXISTS", label, `constraint ${name} already exists`);
         console.log(`  skip [${label}] constraint ${name} already exists`);
         continue;
       }
@@ -178,12 +268,14 @@ async function reconcileFile(conn, fileRel) {
     if (dropFk) {
       const [, table, name] = dropFk;
       if (!(await tableExists(conn, table))) {
+        notePlan("WARN", label, `parent table ${table} missing`);
         console.log(
           `  warn [${label}] parent table ${table} missing — cannot drop ${name}`
         );
         continue;
       }
       if (!(await constraintExists(conn, name))) {
+        notePlan("EXISTS", label, `constraint ${name} already absent (converged)`);
         console.log(
           `  skip [${label}] constraint ${name} already absent (converged)`
         );
@@ -201,12 +293,14 @@ async function reconcileFile(conn, fileRel) {
     if (addColumn) {
       const [, table, col] = addColumn;
       if (!(await tableExists(conn, table))) {
+        notePlan("WARN", label, `parent table ${table} missing`);
         console.log(
           `  warn [${label}] parent table ${table} missing — cannot add ${col}`
         );
         continue;
       }
       if (await columnExists(conn, table, col)) {
+        notePlan("EXISTS", label, `column ${table}.${col} already exists`);
         console.log(`  skip [${label}] column ${table}.${col} already exists`);
         continue;
       }
@@ -218,6 +312,7 @@ async function reconcileFile(conn, fileRel) {
     if (createIndex) {
       const name = createIndex[1];
       if (await indexExists(conn, name)) {
+        notePlan("EXISTS", label, `index ${name} already exists`);
         console.log(`  skip [${label}] index ${name} already exists`);
         continue;
       }
@@ -234,12 +329,14 @@ async function reconcileFile(conn, fileRel) {
         ? [dropIndex[1], dropIndex[2]]
         : [dropIndex[2], dropIndex[1]];
       if (!(await tableExists(conn, table))) {
+        notePlan("WARN", label, `parent table ${table} missing`);
         console.log(
           `  warn [${label}] parent table ${table} missing — cannot drop index ${name}`
         );
         continue;
       }
       if (!(await indexExists(conn, name))) {
+        notePlan("EXISTS", label, `index ${name} already absent (converged)`);
         console.log(
           `  skip [${label}] index ${name} already absent (converged)`
         );
@@ -267,6 +364,7 @@ async function ensureUsersColumns(conn) {
       "users.passwordHash"
     );
   } else {
+    notePlan("EXISTS", "users.passwordHash", "already present");
     console.log("  skip users.passwordHash already exists");
   }
   if (!(await columnExists(conn, "users", "status"))) {
@@ -276,8 +374,70 @@ async function ensureUsersColumns(conn) {
       "users.status"
     );
   } else {
+    notePlan("EXISTS", "users.status", "already present");
     console.log("  skip users.status already exists");
   }
+}
+
+/**
+ * Expected journal objects (tables + columns), derived the same way as
+ * scripts/verify-migrations.mjs — a new migration cannot be silently left out
+ * of the reconcile chain again (the 0023/0024 drift regression this guards).
+ */
+function expectedObjectsFromJournal() {
+  const journal = JSON.parse(
+    readFileSync(new URL("../drizzle/meta/_journal.json", import.meta.url), "utf8")
+  );
+  const tables = new Set();
+  const columns = new Map();
+  const NON_COLUMN_ADD =
+    /^(CONSTRAINT|FOREIGN|PRIMARY|UNIQUE|INDEX|KEY|FULLTEXT|SPATIAL|CHECK|PARTITION)$/i;
+
+  const entries = [...journal.entries].sort((a, b) => a.idx - b.idx);
+  for (const entry of entries) {
+    const sql = readFileSync(
+      new URL(`../drizzle/${entry.tag}.sql`, import.meta.url),
+      "utf8"
+    );
+    for (const m of sql.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?`?(\w+)`?/gi)) {
+      tables.add(m[1]);
+    }
+    for (const m of sql.matchAll(/DROP TABLE (?:IF EXISTS )?`?(\w+)`?/gi)) {
+      tables.delete(m[1]);
+    }
+    for (const m of sql.matchAll(
+      /ALTER TABLE `?(\w+)`? ADD (?:COLUMN )?(?:IF NOT EXISTS )?`?(\w+)`?/gi
+    )) {
+      if (NON_COLUMN_ADD.test(m[2])) continue;
+      if (!columns.has(m[1])) columns.set(m[1], new Set());
+      columns.get(m[1]).add(m[2]);
+    }
+  }
+  return { tables: [...tables], columns };
+}
+
+/**
+ * Read-only verification of the journal's expected tables/columns — the same
+ * check verify-migrations.mjs runs after a rehearsal. Reports gaps instead of
+ * throwing so a dry run can show them.
+ */
+async function verifyExpectedObjectsReadOnly(conn) {
+  const { tables, columns } = expectedObjectsFromJournal();
+  const missingTables = [];
+  for (const t of tables) {
+    if (!(await tableExists(conn, t))) missingTables.push(t);
+  }
+  const [dbColumns] = await conn.query(
+    "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = DATABASE()"
+  );
+  const present = new Set(dbColumns.map(r => `${r.table_name}.${r.column_name}`));
+  const missingColumns = [];
+  for (const [table, cols] of columns) {
+    for (const col of cols) {
+      if (!present.has(`${table}.${col}`)) missingColumns.push(`${table}.${col}`);
+    }
+  }
+  return { tables, columns, missingTables, missingColumns };
 }
 
 async function report(conn) {
@@ -319,7 +479,7 @@ async function report(conn) {
   console.log(`  foreign keys: ${fk[0].n}`);
 }
 
-function resolveSsl(params) {
+export function resolveSsl(params) {
   // URLSearchParams keys are case-sensitive, but JDBC/TiDB URLs commonly use
   // camelCase (sslMode) or mixed case; window the values by lowercase key.
   const lower = new Map();
@@ -333,17 +493,35 @@ function resolveSsl(params) {
   const mode = get("ssl-mode") ?? get("sslmode");
   // JDBC-style `useSSL=true`/`requireSSL=true` params map onto the same toggle.
   const useSsl = get("usessl") ?? get("requiressl");
-  if (useSsl !== null && mode === null) {
-    if (/^(true|1|yes|on|preferred|DISABLED|disabled)$/i.test(useSsl)) {
-      return {
-        ssl: { rejectUnauthorized: false },
-        sslNote: `encrypted (from useSSL=${useSsl}), certificate not verified`,
-      };
+
+  const verified = () => ({
+    ssl: { rejectUnauthorized: true },
+    sslNote: "encrypted, certificate verified",
+  });
+
+  // An explicit ssl-mode wins over JDBC-style useSSL. Every encrypted mode
+  // must verify the certificate: rejectUnauthorized:false silently accepts any
+  // certificate and is never a valid production setting.
+  if (mode !== null) {
+    if (/^disabled$/i.test(mode)) {
+      return { ssl: undefined, sslNote: "disabled (from ssl-mode)" };
     }
-    if (/^(false|0|no|off)$/i.test(useSsl)) {
+    if (/^(required|preferred|verify_ca|verify_identity|verify-full)$/i.test(mode)) {
+      return verified();
+    }
+    throw new Error(`unsupported ssl-mode "${mode}"`);
+  }
+
+  if (useSsl !== null) {
+    if (/^(true|1|yes|on|preferred|required)$/i.test(useSsl)) {
+      return verified();
+    }
+    if (/^(false|0|no|off|disabled)$/i.test(useSsl)) {
       return { ssl: undefined, sslNote: "disabled (from useSSL)" };
     }
+    throw new Error(`unsupported useSSL "${useSsl}"`);
   }
+
   if (raw !== null) {
     if (/^(true|1|yes|on|required)$/i.test(raw)) {
       return {
@@ -354,39 +532,45 @@ function resolveSsl(params) {
     if (/^(false|0|no|off|disabled)$/i.test(raw)) {
       return { ssl: undefined, sslNote: "disabled (from boolean)" };
     }
+    let parsed;
     try {
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("not an object");
-      }
-      return { ssl: parsed, sslNote: "object" };
+      parsed = JSON.parse(raw);
     } catch {
       throw new Error(
         `ssl must be a boolean or a JSON object, e.g. ?ssl={"rejectUnauthorized":true} (received ssl=${JSON.stringify(raw)}, length ${raw.length})`
       );
     }
-  }
-  if (mode !== null) {
-    if (/^disabled$/i.test(mode))
-      return { ssl: undefined, sslNote: "disabled" };
-    if (/^required$|^preferred$/i.test(mode)) {
-      return {
-        ssl: { rejectUnauthorized: false },
-        sslNote: "encrypted, certificate not verified",
-      };
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error(
+        `ssl must be a boolean or a JSON object, e.g. ?ssl={"rejectUnauthorized":true} (received ssl=${JSON.stringify(raw)}, length ${raw.length})`
+      );
     }
-    if (/^verify_ca$|^verify_identity$/i.test(mode)) {
-      return {
-        ssl: { rejectUnauthorized: true },
-        sslNote: "encrypted, certificate verified",
-      };
+    if (parsed.rejectUnauthorized === false) {
+      throw new Error(
+        "refusing ssl.rejectUnauthorized:false — certificate verification is mandatory"
+      );
     }
-    throw new Error(`unsupported ssl-mode "${mode}"`);
+    // mysql2 forwards `ssl` to Node's tls.connect, where a custom
+    // checkServerIdentity replaces the hostname/SAN check. A URL-controlled
+    // override could accept a certificate for another host while still
+    // reporting rejectUnauthorized:true — strip both spellings unconditionally.
+    const { checkServerIdentity, check_server_identity, ...safeOptions } = parsed;
+    void checkServerIdentity;
+    void check_server_identity;
+    return {
+      ssl: { ...safeOptions, rejectUnauthorized: true },
+      sslNote: "object, certificate verified",
+    };
   }
+
   return { ssl: undefined, sslNote: "not requested" };
 }
 
-function resolveTarget(rawUrl) {
+function isLocalDatabaseHost(host) {
+  return /^(localhost|127\.0\.0\.1|\[::1\]|::1)$/i.test(host);
+}
+
+export function resolveTarget(rawUrl) {
   let url = rawUrl.trim();
   // Providers (Railway/Hostinger/Aiven-style) sometimes publish a JDBC URL such
   // as `jdbc:mysql://HOST:PORT/DB`. Normalize to our `mysql://` schema.
@@ -416,6 +600,17 @@ function resolveTarget(rawUrl) {
     database: parsed.pathname.replace(/^\//, "") || undefined,
   };
   if (ssl) config.ssl = ssl;
+  if (
+    !ssl &&
+    !isLocalDatabaseHost(parsed.hostname) &&
+    process.env.ALLOW_INSECURE_DB !== "true"
+  ) {
+    throw new Error(
+      "DATABASE_URL must enable TLS for a non-local host " +
+        '(add ssl-mode=VERIFY_IDENTITY or ssl={"rejectUnauthorized":true}); ' +
+        "set ALLOW_INSECURE_DB=true only for a disposable test database"
+    );
+  }
   const params = [...parsed.searchParams.keys()];
   const summary = [
     `host=${parsed.hostname}`,
@@ -438,6 +633,24 @@ async function run() {
     process.exit(1);
   }
   console.log(`Target: ${target.summary}`);
+  const applyMode = !dryRun;
+  if (applyMode) {
+    // Production safeguard: apply mode refuses non-local hosts unless the
+    // operator passes --allow-prod-apply=true.
+    const host = String(target.config.host).toLowerCase();
+    const rawAllow = getArg("--allow-prod-apply");
+    const allowProdApply = rawAllow !== undefined && isTruthy(rawAllow);
+    if (!["127.0.0.1", "localhost"].includes(host) && !allowProdApply) {
+      throw new Error(
+        `Refusing to apply to non-local DB host=${host} — pass --allow-prod-apply=true to override`
+      );
+    }
+    // Mandatory verified pre-apply snapshot — validated before connecting so
+    // a refusal never touches the database.
+    validateSnapshot();
+    // Warn in ALL apply-mode runs, before any DDL is applied.
+    console.error(`WARNING: applying to non-local DB host=${host}`);
+  }
   const conn = await createConnection(target.config);
   console.log(`Reconciling schema${dryRun ? " (dry-run)" : ""}…`);
   try {
@@ -448,6 +661,28 @@ async function run() {
     // migration can never be forgotten here again.
     for (const file of migrationFiles()) {
       await reconcileFile(conn, file);
+    }
+    if (dryRun) {
+      // Read-only verification of the journal's expected tables/columns.
+      const expected = await verifyExpectedObjectsReadOnly(conn);
+      console.log("\n== expected objects (read-only check) ==");
+      for (const t of expected.tables) {
+        const missing = expected.missingTables.includes(t);
+        console.log(`  ${missing ? "MISSING" : "OK      "} ${t}`);
+      }
+      for (const col of expected.missingColumns) {
+        console.log(`  MISSING column ${col}`);
+      }
+      const counts = {};
+      for (const entry of dryRunPlan) {
+        counts[entry.status] = (counts[entry.status] || 0) + 1;
+      }
+      console.log("\n== dry-run summary ==");
+      console.log(`  statements planned (MISSING): ${counts.MISSING || 0}`);
+      console.log(`  statements already present (EXISTS): ${counts.EXISTS || 0}`);
+      if (counts.SKIP) console.log(`  deliberately skipped: ${counts.SKIP}`);
+      if (counts.WARN)
+        console.log(`  not applied (parent table missing): ${counts.WARN}`);
     }
     await report(conn);
     console.log(
@@ -460,7 +695,10 @@ async function run() {
   }
 }
 
-run().catch(err => {
-  console.error(err.message || err);
-  process.exit(1);
-});
+// Only run when invoked as a script; tests import resolveSsl/resolveTarget.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  run().catch(err => {
+    console.error(err.message || err);
+    process.exit(1);
+  });
+}

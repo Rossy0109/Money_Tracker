@@ -4,8 +4,10 @@ import {
   aggregateByCategory,
   aggregateByDay,
   monthlySummary,
+  toNumber,
   withRunningBalance,
 } from "./statementCalculations";
+import { toPaisa } from "../utils";
 
 function txn(overrides: Partial<PrintTransaction>): PrintTransaction {
   return {
@@ -45,6 +47,32 @@ describe("statement calculations", () => {
     ];
     const rows = withRunningBalance(items, 500);
     expect(rows.map(row => row.runningBalance)).toEqual([800, 700]);
+  });
+
+  it("keeps running balance as integer paisa across fractional amounts", () => {
+    const items = [
+      txn({
+        id: 1,
+        type: "income",
+        amount: 0.1,
+        occurredAt: "2026-09-15T06:00:00.000Z",
+      }),
+      txn({
+        id: 2,
+        type: "expense",
+        amount: 0.2,
+        occurredAt: "2026-09-15T07:00:00.000Z",
+      }),
+    ];
+    const rows = withRunningBalance(items, 0);
+    expect(toPaisa(rows[0].runningBalance)).toBe(10);
+    expect(toPaisa(rows[1].runningBalance)).toBe(-10);
+  });
+
+  it("treats non-numeric amounts as zero", () => {
+    expect(toNumber("not-a-number")).toBe(0);
+    expect(toNumber(NaN)).toBe(0);
+    expect(toNumber("")).toBe(0);
   });
 
   it("aggregates transactions by day with income/expense/net", () => {

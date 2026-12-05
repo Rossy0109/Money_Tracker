@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { trpc } from "@/lib/trpc";
+import { bdtPaisa, toPaisa } from "@/lib/utils";
 import { useActiveProject } from "@/lib/activeProject";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -159,21 +160,26 @@ export default function Invoices() {
     setItems(next);
   };
 
-  // Calculations
-  const calculatedSubtotal = items.reduce(
-    (sum, item) =>
-      sum + (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0),
+  // Calculations — money is accumulated in integer paisa.
+  const calculatedSubtotalCents = items.reduce(
+    (sumCents, item) =>
+      sumCents +
+      toPaisa((Number(item.quantity) || 0) * (Number(item.unitPrice) || 0)),
     0
   );
-  const calculatedVat = items.reduce((sum, item) => {
-    const itemTotal =
-      (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0);
-    return sum + itemTotal * ((Number(item.vatRate) || 0) / 100);
+  const calculatedVatCents = items.reduce((sumCents, item) => {
+    const itemTotalCents = toPaisa(
+      (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0)
+    );
+    return (
+      sumCents +
+      Math.round((itemTotalCents * (Number(item.vatRate) || 0)) / 100)
+    );
   }, 0);
   const discountNum = Number(discountAmount) || 0;
-  const calculatedGrandTotal = Math.max(
+  const calculatedGrandTotalCents = Math.max(
     0,
-    calculatedSubtotal + calculatedVat - discountNum
+    calculatedSubtotalCents + calculatedVatCents - toPaisa(discountNum)
   );
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -467,13 +473,13 @@ export default function Invoices() {
                   <div className="flex justify-between">
                     <span>সাবটোটাল:</span>
                     <span className="font-semibold">
-                      ৳ {calculatedSubtotal.toLocaleString()}
+                      {bdtPaisa(calculatedSubtotalCents)}
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span>ভ্যাট / কর:</span>
                     <span className="font-semibold">
-                      ৳ {calculatedVat.toLocaleString()}
+                      {bdtPaisa(calculatedVatCents)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between pt-1">
@@ -488,7 +494,7 @@ export default function Invoices() {
                   </div>
                   <div className="flex justify-between pt-2 border-t border-border text-sm font-bold text-foreground">
                     <span>সর্বমোট বিল (Grand Total):</span>
-                    <span>৳ {calculatedGrandTotal.toLocaleString()}</span>
+                    <span>{bdtPaisa(calculatedGrandTotalCents)}</span>
                   </div>
                 </div>
 
@@ -618,11 +624,11 @@ export default function Invoices() {
                   <div className="flex flex-wrap items-center gap-4">
                     <div className="text-right">
                       <div className="text-base font-bold text-foreground">
-                        ৳ {grandTotal.toLocaleString()}
+                        {bdtPaisa(toPaisa(grandTotal))}
                       </div>
                       {dueAmount > 0 ? (
                         <div className="text-xs text-red-600 font-semibold">
-                          বকেয়া: ৳ {dueAmount.toLocaleString()}
+                          বকে৯া: {bdtPaisa(toPaisa(dueAmount))}
                         </div>
                       ) : (
                         <div className="text-xs text-green-600 font-semibold flex items-center gap-1 justify-end">

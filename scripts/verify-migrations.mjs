@@ -1,5 +1,8 @@
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createConnection } from "mysql2/promise";
 import { getIsolatedE2EDatabaseUrl } from "./e2e-database.mjs";
 
@@ -40,6 +43,9 @@ function run(command, args, env) {
 const testUrl = new URL(sourceUrl);
 testUrl.pathname = `/${testDatabase}`;
 let created = false;
+// Migration rehearsals apply the reconciler in apply mode — DB-12 requires a
+// verified pre-apply snapshot there, so we write one for the empty scratch DB.
+let snapshotPath = "";
 
 /**
  * Every table/column the journal's SQL files create must exist after the
@@ -160,25 +166,44 @@ try {
   try {
     await admin.query(`CREATE DATABASE \`${testDatabase}\``);
     created = true;
+    snapshotPath = join(tmpdir(), `${testDatabase}.sql`);
+    writeFileSync(
+      snapshotPath,
+      `-- Migration rehearsal snapshot of the empty scratch DB ${testDatabase}\n`
+    );
   } finally {
     admin.destroy();
   }
 
+  const snapshotDigest = createHash("sha256")
+    .update(readFileSync(snapshotPath))
+    .digest("hex");
   await run(
     "node",
-    ["scripts/reconcile-migrations.mjs", "--url", testUrl.toString()],
+    [
+      "scripts/reconcile-migrations.mjs",
+      "--url",
+      testUrl.toString(),
+      "--snapshot",
+      snapshotPath,
+      "--snapshot-sha256",
+      snapshotDigest,
+    ],
     process.env
   );
   await verifyCanonicalSchema(testUrl.toString());
   console.log(`Migration rehearsal passed: ${testDatabase}`);
 } finally {
   if (created) {
-    const admin = await createConnection(sourceUrl);
-    try {
-      await admin.query(`DROP DATABASE IF EXISTS \`${testDatabase}\``);
-      console.log(`Migration rehearsal database removed: ${testDatabase}`);
-    } finally {
-      admin.destroy();
+      const admin = await createConnection(sourceUrl);
+      try {
+        await admin.query(`DROP DATABASE IF EXISTS \`${testDatabase}\``);
+        console.log(`Migration rehearsal database removed: ${testDatabase}`);
+      } finally {
+        admin.destroy();
+      }
+    }
+    if (snapshotPath) {
+      rmSync(snapshotPath, { force: true });
     }
   }
-}

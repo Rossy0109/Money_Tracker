@@ -50,7 +50,7 @@ import {
 import { logAudit, systemActorUserId } from "./audit";
 import { databaseRequired, getDb, listUsersForAdmin } from "./db";
 import { toCents } from "./money";
-import { verifyBackupAuthorization } from "./scheduledBackup";
+import { dbErrorFragment, verifyBackupAuthorization } from "./scheduledBackup";
 
 export type InvariantKind =
   | "voucher_unbalanced"
@@ -723,9 +723,7 @@ export async function runScheduledAccountingAudit(
     res.status(500).json({
       success: false,
       verified: false,
-      error: `হিসাব-অডিট চালানো যায়নি: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+      error: `হিসাব-অডিট চালানো যায়নি: ${dbErrorFragment(error)}`,
     });
   }
 }

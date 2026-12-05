@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import type { jsPDF } from "jspdf";
 import DashboardLayout from "@/components/DashboardLayout";
 import { trpc } from "@/lib/trpc";
-import { bdt } from "@/lib/utils";
+import { bdt, bdtPaisa, toPaisa } from "@/lib/utils";
 import { useActiveProject } from "@/lib/activeProject";
 import {
   Card,
@@ -217,13 +217,16 @@ export default function PartyLedger() {
     });
   }, [dues, invoices]);
 
-  // Summary Totals
-  const totalReceivable = parties.reduce(
-    (sum, p) => sum + p.outstandingReceivable,
+  // Summary Totals — accumulated in integer paisa.
+  const totalReceivableCents = parties.reduce(
+    (sumCents, p) => sumCents + toPaisa(p.outstandingReceivable),
     0
   );
-  const totalDebt = parties.reduce((sum, p) => sum + p.outstandingDebt, 0);
-  const netBalance = totalReceivable - totalDebt;
+  const totalDebtCents = parties.reduce(
+    (sumCents, p) => sumCents + toPaisa(p.outstandingDebt),
+    0
+  );
+  const netBalanceCents = totalReceivableCents - totalDebtCents;
 
   // Filtered Parties - useMemo now depends on stable dues/invoices refs
   const filteredParties = useMemo(() => {
@@ -634,7 +637,7 @@ export default function PartyLedger() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold text-positive">
-                {bdt(totalReceivable)}
+                {bdtPaisa(totalReceivableCents)}
               </div>
               <p className="text-xs text-muted-foreground mt-1">
                 আমরা গ্রাহকের নিকট পাবো
@@ -651,7 +654,7 @@ export default function PartyLedger() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold text-destructive">
-                {bdt(totalDebt)}
+                {bdtPaisa(totalDebtCents)}
               </div>
               <p className="text-xs text-muted-foreground mt-1">
                 আমরা সরবরাহকারীকে দেবো
@@ -668,12 +671,14 @@ export default function PartyLedger() {
             </CardHeader>
             <CardContent>
               <div
-                className={`text-2xl font-bold ${netBalance >= 0 ? "text-positive" : "text-destructive"}`}
+                className={`text-2xl font-bold ${netBalanceCents >= 0 ? "text-positive" : "text-destructive"}`}
               >
-                {bdt(Math.abs(netBalance))}
+                {bdtPaisa(Math.abs(netBalanceCents))}
               </div>
               <p className="text-xs text-muted-foreground mt-1">
-                {netBalance >= 0 ? "সর্বমোট নিট পাওনা" : "সর্বমোট নিট দেনা"}
+                {netBalanceCents >= 0
+                  ? "সর্বমোট নিট পাওনা"
+                  : "সর্বমোট নিট দেনা"}
               </p>
             </CardContent>
           </Card>

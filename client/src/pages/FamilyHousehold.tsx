@@ -20,6 +20,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { trpc } from "@/lib/trpc";
+import { toPaisa } from "@/lib/utils";
 import {
   Bar,
   BarChart,
@@ -100,8 +101,9 @@ export default function FamilyHousehold() {
     overview?.currentRole === "owner" || overview?.currentRole === "editor";
   const currentMonth = useMemo(() => new Date().toISOString().slice(0, 7), []);
   const contributorSpend = overview?.contributorSpend ?? [];
-  const contributorTotal = contributorSpend.reduce(
-    (total, item) => total + item.amount,
+  // Accumulate household member spend in integer paisa.
+  const contributorTotalCents = contributorSpend.reduce(
+    (sumCents, item) => sumCents + toPaisa(item.amount),
     0
   );
   const monthlyContributorSpend = overview?.monthlyContributorSpend;
@@ -693,7 +695,7 @@ export default function FamilyHousehold() {
                       variant="secondary"
                       className="w-fit bg-muted text-positive"
                     >
-                      মোট {taka(contributorTotal)}
+                      মোট {taka(contributorTotalCents / 100)}
                     </Badge>
                   )}
                 </CardHeader>

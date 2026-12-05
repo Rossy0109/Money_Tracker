@@ -9,14 +9,19 @@ export function escapeHtml(value: unknown): string {
     .replace(/'/g, "&#39;");
 }
 
+const toFiniteNumber = (value: number | string): number => {
+  const n = Number(value ?? 0);
+  return Number.isFinite(n) ? n : 0;
+};
+
 export const moneyBn = (value: number | string) =>
-  `৳ ${Number(value || 0).toLocaleString("bn-BD", {
+  `৳ ${toFiniteNumber(value).toLocaleString("bn-BD", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
 
 export const numberBn = (value: number | string) =>
-  Number(value || 0).toLocaleString("bn-BD", {
+  toFiniteNumber(value).toLocaleString("bn-BD", {
     maximumFractionDigits: 2,
   });
 

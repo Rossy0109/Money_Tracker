@@ -83,9 +83,12 @@ export function useAuth(options?: UseAuthOptions) {
     if (typeof window === "undefined") return;
     if (redirectPath && window.location.pathname === redirectPath) return;
 
-    // Navigate at this moment only.
+    // Navigate at this moment only. auth.me returns null when the session is
+    // missing or dead — the usual trigger is a 401/403 from a protected
+    // procedure — so any user-less session redirects away from protected
+    // routes. assign() (not href=) keeps the target injectable in tests.
     if (redirectPath) {
-      window.location.href = redirectPath;
+      window.location.assign(redirectPath);
     } else {
       startLogin();
     }

@@ -48,12 +48,14 @@ Vercel প্রজেক্টে **Settings** -> **Environment Variables** স
 1. [TiDB Cloud](https://tidbcloud.com)-এ একটি Serverless (Free Tier) ক্লাস্টার তৈরি করুন।
 2. ক্লাস্টার থেকে **Connect** বাটনে ক্লিক করে **Node.js** বা **General MySQL** সিলেক্ট করুন এবং TLS এনাবল্ড কানেকশন স্ট্রিং নিন:
    ```text
-   mysql://<user>:<password>@gateway01.<region>.tidbcloud.com:4000/<database_name>?ssl={"rejectUnauthorized":true}
+   mysql://<user>:<password>@gateway01.<region>.tidbcloud.com:4000/<database_name>?ssl-mode=VERIFY_IDENTITY
    ```
 3. লোকাল টার্মিনাল থেকে শুধুমাত্র খালি স্টেজিং ডাটাবেসে স্কিমা তৈরি করতে রান করুন:
    ```bash
    DATABASE_URL="your-tidb-connection-url" pnpm db:push
    ```
+   প্রোডাকশনে `pnpm db:push` চালাবেন না। প্রোডাকশন স্কিমার জন্য snapshot নিয়ে
+   `docs/PRODUCTION_RECOVERY_RUNBOOK.md`-এর reconciler ধাপ অনুসরণ করুন।
 
 ---
 

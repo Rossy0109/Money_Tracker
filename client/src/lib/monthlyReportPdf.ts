@@ -3,7 +3,7 @@ import {
   accountingReportOptions,
   type AccountingReportType,
 } from "./accountingReportDefinitions";
-import { bdt } from "./utils";
+import { bdt, toPaisa } from "./utils";
 
 export {
   accountingReportOptions,
@@ -396,10 +396,11 @@ async function buildAccountingReportPdf(
       ([categoryName, categoryTransactions]) => ({
         categoryName,
         categoryTransactions,
-        subtotal: categoryTransactions.reduce(
-          (sum, transaction) => sum + transaction.amount,
-          0
-        ),
+        subtotal:
+          categoryTransactions.reduce(
+            (sumCents, transaction) => sumCents + toPaisa(transaction.amount),
+            0
+          ) / 100,
       })
     );
     const getRowHeight = (transaction: (typeof transactions)[number]) =>

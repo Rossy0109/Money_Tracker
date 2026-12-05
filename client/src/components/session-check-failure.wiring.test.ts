@@ -29,7 +29,7 @@ describe("session-check failure surfacing", () => {
 
   it("DashboardLayout passes the session error and retry to AuthCard", () => {
     expect(layoutSource).toContain(
-      "sessionError, refresh } = useAuth()"
+      "sessionError, refresh } = useAuth({"
     );
     expect(layoutSource).toContain("sessionError={sessionError}");
     expect(layoutSource).toContain("onRetrySession={refresh}");

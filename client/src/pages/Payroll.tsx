@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { trpc } from "@/lib/trpc";
+import { bdt, bdtPaisa, toPaisa } from "@/lib/utils";
 import { useActiveProject } from "@/lib/activeProject";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,13 +35,6 @@ import {
   Plus,
 } from "lucide-react";
 import { ScrollShadow } from "@/components/ui/scroll-shadow";
-
-const formatBdt = (val: number | string | null | undefined) =>
-  "৳ " +
-  Number(val || 0).toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
 
 export default function Payroll() {
   const { activeProjectId } = useActiveProject();
@@ -240,13 +234,16 @@ export default function Payroll() {
       const empAdvances = advances.filter(
         a => a.employeeId === emp.id && a.status === "open"
       );
-      const totalUnpaidAdvance = empAdvances.reduce(
-        (sum, a) => sum + (Number(a.amount) - Number(a.repaidAmount)),
+      const totalUnpaidAdvanceCents = empAdvances.reduce(
+        (sumCents, a) =>
+          sumCents + toPaisa(a.amount) - toPaisa(a.repaidAmount),
         0
       );
-      if (totalUnpaidAdvance > 0) {
+      if (totalUnpaidAdvanceCents > 0) {
         setDisburseAdvanceDed(
-          String(Math.min(totalUnpaidAdvance, Number(emp.baseSalary)))
+          String(
+            Math.min(toPaisa(emp.baseSalary), totalUnpaidAdvanceCents) / 100
+          )
         );
       } else {
         setDisburseAdvanceDed("0");
@@ -295,17 +292,19 @@ export default function Payroll() {
   const activeEmployeesCount = employees.filter(
     e => e.status === "active"
   ).length;
-  const totalBaseSalaryBudget = employees
+  // Money is accumulated in integer paisa.
+  const totalBaseSalaryBudgetCents = employees
     .filter(e => e.status === "active")
-    .reduce((sum, e) => sum + Number(e.baseSalary || 0), 0);
-  const totalPaidThisMonth = salaryPayments.reduce(
-    (sum, p) => sum + Number(p.paidAmount || 0),
+    .reduce((sumCents, e) => sumCents + toPaisa(e.baseSalary || 0), 0);
+  const totalPaidThisMonthCents = salaryPayments.reduce(
+    (sumCents, p) => sumCents + toPaisa(p.paidAmount || 0),
     0
   );
-  const totalOutstandingAdvances = advances
+  const totalOutstandingAdvancesCents = advances
     .filter(a => a.status === "open")
     .reduce(
-      (sum, a) => sum + (Number(a.amount || 0) - Number(a.repaidAmount || 0)),
+      (sumCents, a) =>
+        sumCents + toPaisa(a.amount || 0) - toPaisa(a.repaidAmount || 0),
       0
     );
 
@@ -319,13 +318,13 @@ export default function Payroll() {
     );
   });
 
-  const netDisbursePreview = Math.max(
+  const netDisbursePreviewCents = Math.max(
     0,
-    (Number(disburseBase) || 0) +
-      (Number(disburseBonus) || 0) +
-      (Number(disburseAllowance) || 0) -
-      (Number(disburseAdvanceDed) || 0) -
-      (Number(disburseOtherDed) || 0)
+    toPaisa(disburseBase) +
+      toPaisa(disburseBonus) +
+      toPaisa(disburseAllowance) -
+      toPaisa(disburseAdvanceDed) -
+      toPaisa(disburseOtherDed)
   );
 
   return (
@@ -384,7 +383,7 @@ export default function Payroll() {
                 মাসিক মোট বেতন বাজেট
               </p>
               <h3 className="text-lg sm:text-xl font-bold text-blue-900">
-                {formatBdt(totalBaseSalaryBudget)}
+                {bdtPaisa(totalBaseSalaryBudgetCents)}
               </h3>
             </div>
           </div>
@@ -398,7 +397,7 @@ export default function Payroll() {
                 চলতি মাসে পরিশোধিত
               </p>
               <h3 className="text-lg sm:text-xl font-bold text-positive">
-                {formatBdt(totalPaidThisMonth)}
+                {bdtPaisa(totalPaidThisMonthCents)}
               </h3>
             </div>
           </div>
@@ -412,7 +411,7 @@ export default function Payroll() {
                 বকেয়া অগ্রিম ঋণ
               </p>
               <h3 className="text-lg sm:text-xl font-bold text-amber-900">
-                {formatBdt(totalOutstandingAdvances)}
+                {bdtPaisa(totalOutstandingAdvancesCents)}
               </h3>
             </div>
           </div>
@@ -511,7 +510,7 @@ export default function Payroll() {
                             </div>
                           </td>
                           <td className="py-3.5 px-4 font-semibold text-positive">
-                            {formatBdt(emp.baseSalary)}
+                            {bdt(emp.baseSalary)}
                           </td>
                           <td className="py-3.5 px-4 capitalize text-gray-600 text-xs">
                             {emp.paymentMethod}
@@ -640,26 +639,26 @@ export default function Payroll() {
                             </div>
                           </td>
                           <td className="py-3.5 px-4 text-gray-700">
-                            {formatBdt(p.baseSalary)}
+                            {bdt(p.baseSalary)}
                           </td>
                           <td className="py-3.5 px-4 text-green-700 text-xs">
                             +{" "}
-                            {formatBdt(
+                            {bdt(
                               Number(p.bonusAmount) + Number(p.allowanceAmount)
                             )}
                           </td>
                           <td className="py-3.5 px-4 text-red-600 text-xs">
                             -{" "}
-                            {formatBdt(
+                            {bdt(
                               Number(p.advanceDeduction) +
                                 Number(p.otherDeduction)
                             )}
                           </td>
                           <td className="py-3.5 px-4 font-bold text-foreground">
-                            {formatBdt(p.netPayable)}
+                            {bdt(p.netPayable)}
                           </td>
                           <td className="py-3.5 px-4 font-bold text-positive">
-                            {formatBdt(p.paidAmount)}
+                            {bdt(p.paidAmount)}
                           </td>
                           <td className="py-3.5 px-4">
                             <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-green-50 text-green-700 border border-green-200">
@@ -777,13 +776,13 @@ export default function Payroll() {
                               )}
                             </td>
                             <td className="py-3.5 px-4 font-semibold text-gray-800">
-                              {formatBdt(a.amount)}
+                              {bdt(a.amount)}
                             </td>
                             <td className="py-3.5 px-4 font-semibold text-green-700">
-                              {formatBdt(a.repaidAmount)}
+                              {bdt(a.repaidAmount)}
                             </td>
                             <td className="py-3.5 px-4 font-bold text-amber-900">
-                              {formatBdt(remaining)}
+                              {bdt(remaining)}
                             </td>
                             <td className="py-3.5 px-4">
                               <span
@@ -1106,7 +1105,7 @@ export default function Payroll() {
                         currentBalance: string | number;
                       }) => (
                         <SelectItem key={acc.id} value={String(acc.id)}>
-                          {acc.name} (ব্যালেন্স: {formatBdt(acc.currentBalance)}
+                          {acc.name} (ব্যালেন্স: {bdt(acc.currentBalance)}
                           )
                         </SelectItem>
                       )
@@ -1121,7 +1120,7 @@ export default function Payroll() {
                     নিট প্রদেয় বেতন (Net Payable):
                   </p>
                   <p className="text-lg font-bold text-positive">
-                    {formatBdt(netDisbursePreview)}
+                    {bdtPaisa(netDisbursePreviewCents)}
                   </p>
                 </div>
                 <span className="text-xs font-semibold text-green-700 bg-card px-2.5 py-1 rounded-lg border border-green-200">
@@ -1208,7 +1207,7 @@ export default function Payroll() {
                         currentBalance: string | number;
                       }) => (
                         <SelectItem key={acc.id} value={String(acc.id)}>
-                          {acc.name} (ব্যালেন্স: {formatBdt(acc.currentBalance)}
+                          {acc.name} (ব্যালেন্স: {bdt(acc.currentBalance)}
                           )
                         </SelectItem>
                       )

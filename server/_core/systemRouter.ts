@@ -7,6 +7,16 @@ import {
   router,
 } from "./trpc";
 
+/**
+ * Public liveness probe response. Pinned to a strict schema: exactly
+ * `{ ok: true, status: "ok" }` — no timestamps, identifiers, versions,
+ * environment details, or any other sensitive fields, and no extra keys.
+ */
+const healthOutputSchema = z.strictObject({
+  ok: z.literal(true),
+  status: z.literal("ok"),
+});
+
 export const systemRouter = router({
   health: publicProcedure
     .input(
@@ -14,9 +24,8 @@ export const systemRouter = router({
         timestamp: z.number().min(0, "timestamp cannot be negative"),
       })
     )
-    .query(() => ({
-      ok: true,
-    })),
+    .output(healthOutputSchema)
+    .query(() => ({ ok: true, status: "ok" }) as const),
 
   /**
    * The report behind the System Health panel.

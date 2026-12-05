@@ -1,6 +1,7 @@
 import type { jsPDF } from "jspdf";
 import { amountToWords } from "./amountToWords";
 import type { VoucherPrintData } from "./types";
+import { toPaisa } from "../utils";
 
 const BENGALI_FONT_URL = "/fonts/NotoSansBengali-Regular.ttf";
 
@@ -39,7 +40,7 @@ export async function buildVoucherPdf(data: VoucherPrintData): Promise<jsPDF> {
   const margin = 40;
   const contentW = pageW - margin * 2;
   const t = data.transaction;
-  const amount = Number(t.amount);
+  const amount = toPaisa(t.amount) / 100;
   const isIncome = t.type === "income";
 
   doc.setFillColor(17, 58, 48);

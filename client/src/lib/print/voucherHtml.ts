@@ -75,7 +75,7 @@ export function voucherBodyHtml(data: VoucherPrintData): string {
           <div class="field-label">টাকার অংকে (Amount in Words)</div>
           <div class="field-value" style="font-size:12px;">${escapeHtml(words.bengali)}</div>
           <div style="font-size:9.5px;color:#52665c;">${escapeHtml(words.english)}</div>
-          <div style="font-size:9.5px;color:#52665c;margin-top:2px;">(টাকা ${escapeHtml(bengali(amount.toLocaleString("en-IN", { maximumFractionDigits: 2 })))} মাত্র)</div>
+          <div style="font-size:9.5px;color:#52665c;margin-top:2px;">(টাকা ${escapeHtml(bengali(amount.toLocaleString("bn-BD", { maximumFractionDigits: 2 })))} মাত্র)</div>
         </td>
       </tr>
     </table>

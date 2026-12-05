@@ -19,6 +19,7 @@ import {
   withRunningBalance,
 } from "./statementCalculations";
 import type { StatementData, StatementKind } from "./types";
+import { toPaisa } from "../utils";
 
 type BuildOptions = {
   kind: StatementKind;
@@ -272,14 +273,14 @@ export function buildStatementHtml(
       break;
     case "category": {
       bodyHtml = categoryTableHtml(categoryAgg);
-      const categoryTotal = categoryAgg.reduce(
-        (sum, row) => sum + row.total,
+      const categoryTotalCents = categoryAgg.reduce(
+        (sumCents, row) => sumCents + toPaisa(row.total),
         0
       );
       totalsHtml = totalsTableHtml([
         {
           label: `মোট ${numberBn(categoryAgg.length)} টি খাত`,
-          value: moneyBn(categoryTotal),
+          value: moneyBn(categoryTotalCents / 100),
           tone: "grand",
         },
       ]);

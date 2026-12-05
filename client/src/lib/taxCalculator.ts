@@ -71,7 +71,7 @@ export function calculateBangladeshIncomeTax(
   // Slab 1: 0% Tax-Free
   const slab1Amount = Math.min(remainingTaxable, initialThreshold);
   slabs.push({
-    slabName: `১ম ৳ ${initialThreshold.toLocaleString()} (করমুক্ত)`,
+    slabName: `১ম ৳ ${new Intl.NumberFormat("bn-BD").format(initialThreshold)} (করমুক্ত)`,
     taxableInSlab: slab1Amount,
     rate: 0,
     taxAmount: 0,
@@ -138,7 +138,7 @@ export function calculateBangladeshIncomeTax(
   if (remainingTaxable > 0) {
     const tax = remainingTaxable * 0.25;
     slabs.push({
-      slabName: `অবশিষ্ট ৳ ${remainingTaxable.toLocaleString()} (২৫%)`,
+      slabName: `অবশিষ্ট ৳ ${new Intl.NumberFormat("bn-BD").format(remainingTaxable)} (২৫%)`,
       taxableInSlab: remainingTaxable,
       rate: 25,
       taxAmount: tax,
